@@ -3,7 +3,14 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { HABIT_ICON_OPTIONS, HabitIcon } from "@/components/habit-icon";
-import type { Habit, HabitCategory, HabitFrequency, HabitIconName } from "@/types/habit";
+import { WEEKDAY_LABELS } from "@/lib/date-utils";
+import type {
+  Habit,
+  HabitCategory,
+  HabitFrequency,
+  HabitIconName,
+  HabitInput,
+} from "@/types/habit";
 
 const CATEGORIES: HabitCategory[] = [
   "Fitness",
@@ -14,20 +21,11 @@ const CATEGORIES: HabitCategory[] = [
   "Other",
 ];
 
-interface HabitFormPayload {
-  name: string;
-  description: string;
-  category: HabitCategory;
-  icon: HabitIconName;
-  frequency: HabitFrequency;
-  weeklyTarget: number;
-}
-
 interface HabitFormModalProps {
   open: boolean;
   editingHabit: Habit | null;
   onClose: () => void;
-  onSave: (data: HabitFormPayload) => void;
+  onSave: (data: HabitInput) => void;
 }
 
 function HabitFormDialogContent({
@@ -51,6 +49,11 @@ function HabitFormDialogContent({
   const [weeklyTarget, setWeeklyTarget] = useState(
     editingHabit?.weeklyTarget ?? 5
   );
+  const [scheduledDays, setScheduledDays] = useState<number[]>(
+    editingHabit?.scheduledDays?.length
+      ? editingHabit.scheduledDays
+      : [1, 2, 3, 4, 5]
+  );
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -61,11 +64,24 @@ function HabitFormDialogContent({
     return () => window.removeEventListener("keydown", handleKey);
   }, [onClose]);
 
+  const toggleWeekday = (dayValue: number) => {
+    setScheduledDays((prev) =>
+      prev.includes(dayValue)
+        ? prev.filter((d) => d !== dayValue)
+        : [...prev, dayValue].sort((a, b) => a - b)
+    );
+    if (error) setError("");
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
       setError("Please enter a habit name.");
+      return;
+    }
+    if (frequency === "selected_days" && scheduledDays.length === 0) {
+      setError("Select at least one day of the week.");
       return;
     }
     onSave({
@@ -74,7 +90,8 @@ function HabitFormDialogContent({
       category,
       icon,
       frequency,
-      weeklyTarget,
+      weeklyTarget: frequency === "weekly_target" ? weeklyTarget : undefined,
+      scheduledDays: frequency === "selected_days" ? scheduledDays : undefined,
     });
   };
 
@@ -127,7 +144,6 @@ function HabitFormDialogContent({
               placeholder="e.g., Morning 5K Run"
               className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none"
             />
-            {error && <p className="mt-1 text-xs text-red-500">{error}</p>}
           </div>
 
           <div>
@@ -180,15 +196,47 @@ function HabitFormDialogContent({
               <select
                 id="habit-frequency"
                 value={frequency}
-                onChange={(e) => setFrequency(e.target.value as HabitFrequency)}
+                onChange={(e) => {
+                  setFrequency(e.target.value as HabitFrequency);
+                  if (error) setError("");
+                }}
                 className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
               >
                 <option value="daily">Every day</option>
-                <option value="selected_days">Weekdays (Mon–Fri)</option>
+                <option value="selected_days">Selected days</option>
                 <option value="weekly_target">Custom weekly target</option>
               </select>
             </div>
           </div>
+
+          {frequency === "selected_days" && (
+            <div>
+              <span className="block text-xs font-medium text-foreground">
+                Repeat on
+              </span>
+              <div className="mt-1.5 grid grid-cols-7 gap-1.5">
+                {WEEKDAY_LABELS.map((day) => {
+                  const selected = scheduledDays.includes(day.value);
+                  return (
+                    <button
+                      key={day.value}
+                      type="button"
+                      onClick={() => toggleWeekday(day.value)}
+                      aria-label={day.label}
+                      aria-pressed={selected}
+                      className={`h-9 rounded-lg border text-xs font-medium transition-colors ${
+                        selected
+                          ? "border-accent bg-accent-soft text-accent-soft-foreground"
+                          : "border-border bg-background text-muted-foreground hover:bg-surface-muted hover:text-foreground"
+                      }`}
+                    >
+                      {day.short}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {frequency === "weekly_target" && (
             <div>
@@ -232,6 +280,8 @@ function HabitFormDialogContent({
               ))}
             </div>
           </div>
+
+          {error && <p className="text-xs text-red-500">{error}</p>}
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <button

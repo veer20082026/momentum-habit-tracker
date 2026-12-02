@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import {
   Award,
   CalendarCheck,
@@ -13,84 +14,78 @@ import {
   TrendingUp,
 } from "lucide-react";
 import {
-  INITIAL_MOCK_HABITS,
   MOCK_DASHBOARD_STATS,
-  MOCK_WEEKLY_OVERVIEW,
   MOTIVATIONAL_MESSAGES,
 } from "@/data/mock-dashboard";
-import type { Habit, HabitCategory, HabitFrequency, HabitIconName } from "@/types/habit";
+import type { Habit, HabitInput } from "@/types/habit";
+import { useHabits } from "@/context/habit-context";
+import { formatLongDate, toLocalDateKey } from "@/lib/date-utils";
+import {
+  buildWeeklyOverviewData,
+  formatHabitFrequency,
+  getHabitCompletionsInWeek,
+  hasCompletionOnDate,
+  isHabitScheduledOnDate,
+} from "@/lib/habit-schedule";
 import { HabitIcon } from "@/components/habit-icon";
 import { WeeklyOverviewChart } from "@/components/dashboard/weekly-overview-chart";
 import { HabitFormModal } from "@/components/dashboard/habit-form-modal";
 
-function formatFrequencyLabel(habit: Habit): string {
-  if (habit.frequency === "daily") return "Daily";
-  if (habit.frequency === "selected_days") return "Mon–Fri";
-  return `${habit.weeklyTarget ?? 5}x / week`;
-}
+const emptySubscribe = () => () => {};
 
 export function DashboardClient() {
-  const [habits, setHabits] = useState<Habit[]>(INITIAL_MOCK_HABITS);
+  const {
+    habits,
+    completions,
+    hydrated,
+    createHabit,
+    updateHabit,
+    deleteHabit,
+    toggleCompletion,
+  } = useHabits();
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
 
-  const activeHabits = useMemo(
-    () => habits.filter((h) => h.isActive),
-    [habits]
+  const todayKey = useSyncExternalStore(
+    emptySubscribe,
+    () => toLocalDateKey(),
+    () => ""
   );
 
-  const completedCount = useMemo(
-    () => activeHabits.filter((h) => h.completedToday).length,
-    [activeHabits]
+  const formattedDate = useMemo(
+    () => (todayKey ? formatLongDate(todayKey) : "Today"),
+    [todayKey]
   );
 
-  const totalCount = activeHabits.length;
+  const todaysHabits = useMemo(() => {
+    if (!todayKey) return [];
+    return habits.filter((h) => isHabitScheduledOnDate(h, todayKey));
+  }, [habits, todayKey]);
+
+  const completedCount = useMemo(() => {
+    if (!todayKey) return 0;
+    return todaysHabits.filter((h) =>
+      hasCompletionOnDate(h.id, todayKey, completions)
+    ).length;
+  }, [todaysHabits, todayKey, completions]);
+
+  const totalCount = todaysHabits.length;
   const completionPct =
     totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 
   const weeklyChartData = useMemo(() => {
-    return MOCK_WEEKLY_OVERVIEW.map((point) =>
-      point.isToday
-        ? {
-            ...point,
-            completed: completedCount,
-            scheduled: totalCount,
-            completionRate: completionPct,
-          }
-        : point
-    );
-  }, [completedCount, totalCount, completionPct]);
+    if (!todayKey) return [];
+    return buildWeeklyOverviewData(habits, completions, todayKey);
+  }, [habits, completions, todayKey]);
 
-  const formattedDate = useSyncExternalStore(
-    () => () => {},
-    () =>
-      new Intl.DateTimeFormat("en-US", {
-        weekday: "long",
-        month: "long",
-        day: "numeric",
-      }).format(new Date()),
-    () => "Today"
-  );
+  const weeklyAvg = useMemo(() => {
+    if (weeklyChartData.length === 0) return 0;
+    const sum = weeklyChartData.reduce((acc, p) => acc + p.completionRate, 0);
+    return Math.round(sum / weeklyChartData.length);
+  }, [weeklyChartData]);
 
   const motivationalMessage = MOTIVATIONAL_MESSAGES[0];
-
-  const toggleHabit = (id: string) => {
-    setHabits((prev) =>
-      prev.map((h) =>
-        h.id === id
-          ? {
-              ...h,
-              completedToday: !h.completedToday,
-              streak: !h.completedToday ? h.streak + 1 : Math.max(0, h.streak - 1),
-            }
-          : h
-      )
-    );
-  };
-
-  const handleDelete = (id: string) => {
-    setHabits((prev) => prev.filter((h) => h.id !== id));
-  };
 
   const handleOpenCreate = () => {
     setEditingHabit(null);
@@ -102,52 +97,32 @@ export function DashboardClient() {
     setModalOpen(true);
   };
 
-  const handleSaveHabit = (data: {
-    name: string;
-    description: string;
-    category: HabitCategory;
-    icon: HabitIconName;
-    frequency: HabitFrequency;
-    weeklyTarget: number;
-  }) => {
+  const handleSaveHabit = (data: HabitInput) => {
     if (editingHabit) {
-      setHabits((prev) =>
-        prev.map((h) =>
-          h.id === editingHabit.id
-            ? {
-                ...h,
-                name: data.name,
-                description: data.description || undefined,
-                category: data.category,
-                icon: data.icon,
-                frequency: data.frequency,
-                weeklyTarget:
-                  data.frequency === "weekly_target" ? data.weeklyTarget : undefined,
-              }
-            : h
-        )
-      );
+      updateHabit(editingHabit.id, data);
     } else {
-      const newHabit: Habit = {
-        id: `h-${Date.now()}`,
-        name: data.name,
-        description: data.description || undefined,
-        category: data.category,
-        icon: data.icon,
-        frequency: data.frequency,
-        weeklyTarget:
-          data.frequency === "weekly_target" ? data.weeklyTarget : undefined,
-        createdAt: new Date().toISOString().slice(0, 10),
-        isActive: true,
-        completedToday: false,
-        streak: 0,
-        consistency7d: 0,
-      };
-      setHabits((prev) => [newHabit, ...prev]);
+      createHabit(data);
     }
     setModalOpen(false);
     setEditingHabit(null);
   };
+
+  if (!hydrated) {
+    return (
+      <div className="space-y-6">
+        <div className="h-16 w-64 animate-pulse rounded-xl bg-surface-muted" />
+        <div className="h-28 animate-pulse rounded-2xl bg-surface-muted" />
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((n) => (
+            <div
+              key={n}
+              className="h-28 animate-pulse rounded-2xl bg-surface-muted"
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -238,7 +213,7 @@ export function DashboardClient() {
             <TrendingUp className="h-4 w-4 text-accent" />
           </div>
           <p className="mt-2 font-mono text-2xl font-semibold text-foreground">
-            {MOCK_DASHBOARD_STATS.weeklyConsistency}%
+            {weeklyAvg}%
           </p>
           <p className="mt-1 text-xs text-muted-foreground">Last 7 scheduled days</p>
         </div>
@@ -268,7 +243,10 @@ export function DashboardClient() {
                 Today&apos;s Habits
               </h2>
               <p className="text-xs text-muted-foreground">
-                Mark habits complete or undo anytime today.
+                Mark habits complete or undo anytime today.{" "}
+                <Link href="/habits" className="text-accent hover:underline">
+                  Manage all
+                </Link>
               </p>
             </div>
             <span className="rounded-full bg-surface-muted px-2.5 py-1 font-mono text-xs font-medium text-muted-foreground">
@@ -276,13 +254,13 @@ export function DashboardClient() {
             </span>
           </div>
 
-          {activeHabits.length === 0 ? (
+          {todaysHabits.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-background p-8 text-center">
               <p className="text-sm font-medium text-foreground">
-                No habits scheduled yet
+                No habits scheduled for today
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Create your first habit to start building consistency.
+                Create a new habit or resume a paused one from My Habits.
               </p>
               <button
                 type="button"
@@ -295,94 +273,109 @@ export function DashboardClient() {
             </div>
           ) : (
             <div className="space-y-2.5">
-              {activeHabits.map((habit) => (
-                <div
-                  key={habit.id}
-                  className={`group flex items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
-                    habit.completedToday
-                      ? "border-border/70 bg-background/60"
-                      : "border-border bg-background hover:border-foreground/20"
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
-                        habit.completedToday
-                          ? "border-accent/30 bg-accent-soft text-accent-soft-foreground"
-                          : "border-border bg-surface text-muted-foreground"
-                      }`}
-                    >
-                      <HabitIcon name={habit.icon} className="h-4 w-4" />
-                    </div>
+              {todaysHabits.map((habit) => {
+                const isDoneToday = hasCompletionOnDate(
+                  habit.id,
+                  todayKey,
+                  completions
+                );
+                const weekDone =
+                  habit.frequency === "weekly_target"
+                    ? getHabitCompletionsInWeek(habit.id, todayKey, completions)
+                    : null;
 
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p
-                          className={`truncate text-sm font-medium ${
-                            habit.completedToday
-                              ? "text-muted-foreground line-through"
-                              : "text-foreground"
-                          }`}
-                        >
-                          {habit.name}
-                        </p>
-                        <span className="rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                          {habit.category}
-                        </span>
+                return (
+                  <div
+                    key={habit.id}
+                    className={`group flex items-center justify-between gap-2 rounded-xl border p-3.5 transition-colors ${
+                      isDoneToday
+                        ? "border-border/70 bg-background/60"
+                        : "border-border bg-background hover:border-foreground/20"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                          isDoneToday
+                            ? "border-accent/30 bg-accent-soft text-accent-soft-foreground"
+                            : "border-border bg-surface text-muted-foreground"
+                        }`}
+                      >
+                        <HabitIcon name={habit.icon} className="h-4 w-4" />
                       </div>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {formatFrequencyLabel(habit)}
-                        {habit.description ? ` • ${habit.description}` : ""}
-                      </p>
+
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p
+                            className={`truncate text-sm font-medium ${
+                              isDoneToday
+                                ? "text-muted-foreground line-through"
+                                : "text-foreground"
+                            }`}
+                          >
+                            {habit.name}
+                          </p>
+                          <span className="rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            {habit.category}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                          {formatHabitFrequency(habit)}
+                          {weekDone !== null && habit.weeklyTarget
+                            ? ` (${weekDone}/${habit.weeklyTarget} this week)`
+                            : ""}
+                          {habit.description ? ` • ${habit.description}` : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(habit)}
+                        aria-label={`Edit ${habit.name}`}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteHabit(habit.id)}
+                        aria-label={`Delete ${habit.name}`}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-muted hover:text-red-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleCompletion(habit.id, todayKey)}
+                        aria-label={
+                          isDoneToday
+                            ? `Undo ${habit.name}`
+                            : `Complete ${habit.name}`
+                        }
+                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
+                          isDoneToday
+                            ? "border border-border bg-surface text-muted-foreground hover:bg-surface-muted hover:text-foreground"
+                            : "bg-accent text-accent-foreground hover:opacity-90"
+                        }`}
+                      >
+                        {isDoneToday ? (
+                          <>
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Undo</span>
+                          </>
+                        ) : (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Done</span>
+                          </>
+                        )}
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEdit(habit)}
-                      aria-label={`Edit ${habit.name}`}
-                      className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground sm:inline-flex"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(habit.id)}
-                      aria-label={`Delete ${habit.name}`}
-                      className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-muted hover:text-red-500 sm:inline-flex"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleHabit(habit.id)}
-                      aria-label={
-                        habit.completedToday
-                          ? `Undo ${habit.name}`
-                          : `Complete ${habit.name}`
-                      }
-                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
-                        habit.completedToday
-                          ? "border border-border bg-surface text-muted-foreground hover:bg-surface-muted hover:text-foreground"
-                          : "bg-accent text-accent-foreground hover:opacity-90"
-                      }`}
-                    >
-                      {habit.completedToday ? (
-                        <>
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          <span className="hidden sm:inline">Undo</span>
-                        </>
-                      ) : (
-                        <>
-                          <Check className="h-3.5 w-3.5" />
-                          <span>Done</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
@@ -403,7 +396,7 @@ export function DashboardClient() {
                 </p>
               </div>
               <span className="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-xs font-medium text-accent-soft-foreground">
-                86% avg
+                {weeklyAvg}% avg
               </span>
             </div>
 
@@ -418,7 +411,7 @@ export function DashboardClient() {
             </p>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Weekend targets adjust automatically for habits scheduled on
-              weekdays only, keeping your consistency score fair.
+              selected days only, keeping your consistency score fair.
             </p>
           </div>
         </section>

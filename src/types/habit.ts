@@ -29,16 +29,37 @@ export interface Habit {
   frequency: HabitFrequency;
   weeklyTarget?: number;
   scheduledDays?: number[]; // 0 = Sun ... 6 = Sat
-  createdAt: string;
+  createdAt: string; // YYYY-MM-DD
   isActive: boolean;
-  completedToday: boolean;
-  streak: number;
-  consistency7d: number;
+  /** @deprecated Derived from HabitCompletion records in Phase 2+ */
+  completedToday?: boolean;
+  /** @deprecated Derived from HabitCompletion records in Phase 2+ */
+  streak?: number;
+  /** @deprecated Derived from HabitCompletion records in Phase 2+ */
+  consistency7d?: number;
+}
+
+export interface HabitCompletion {
+  id: string;
+  habitId: string;
+  completionDate: string; // Local YYYY-MM-DD
+  createdAt: string; // ISO timestamp
+}
+
+export interface HabitInput {
+  name: string;
+  description?: string;
+  category: HabitCategory;
+  icon: HabitIconName;
+  frequency: HabitFrequency;
+  weeklyTarget?: number;
+  scheduledDays?: number[];
 }
 
 export interface DailyOverviewPoint {
   day: string;
   date: string;
+  dateKey?: string;
   completionRate: number;
   completed: number;
   scheduled: number;
